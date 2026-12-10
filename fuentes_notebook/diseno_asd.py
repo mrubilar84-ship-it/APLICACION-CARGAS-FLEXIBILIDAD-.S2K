@@ -586,17 +586,13 @@ def resistencias_asd(p, familia, fy, fu, E, nu, Lx, Ly, Lb, Kx, Ky, Lz, Cb=None,
     return out
 
 
-TOL_TORSION_ABIERTA = 1e-3          # kgf·cm: ruido numerico; las demandas exportadas de torsion son <= 1e-6
-CHEQUEO_TORSION_ABIERTA = 'torsion seccion abierta (NO REVISADO)'
-FU_BLOQUEO_TORSION = 99.0           # R04-02: torsion en seccion abierta no verificada -> la barra no puede aprobarse
+TOL_TORSION_ABIERTA = 1e-3          # kgf·cm: umbral para reportar torsion en secciones abiertas (IR, CE, LI) como supuesto
+# Criterio del proyecto: la torsion en secciones abiertas (IR, CE, LI) NO entra al diseno. Se reporta como supuesto en la memoria.
 
 
 def utilizacion_asd(res, Pr_t, Pr_c, Mr_x, Mr_y, Vr_x, Vr_y, Tr=0.0):
-    """Utilizaciones ASD. Si hay torsion en una seccion abierta (IR, CE, LI), no verificada: FU de bloqueo."""
-    u = _utilizacion_base(res, Pr_t, Pr_c, Mr_x, Mr_y, Vr_x, Vr_y, Tr)
-    if Tr > TOL_TORSION_ABIERTA and res.get('Tc') is None:
-        u[CHEQUEO_TORSION_ABIERTA] = FU_BLOQUEO_TORSION
-    return u
+    """Utilizaciones ASD (tension, compresion, flexion, cortante, H1/H2 y H3 en HSS). La torsion en secciones abiertas no se incluye."""
+    return _utilizacion_base(res, Pr_t, Pr_c, Mr_x, Mr_y, Vr_x, Vr_y, Tr)
 
 
 def _utilizacion_base(res, Pr_t, Pr_c, Mr_x, Mr_y, Vr_x, Vr_y, Tr=0.0):
@@ -831,7 +827,7 @@ FAMILIA_ORDEN = ['IR', 'CE', 'LI', 'HSS', 'OR']
 CHEQUEOS_DEMANDA_BASE = ['T traccion', 'C compresion', 'F flexion eje mayor', 'F flexion eje menor',
                          'V cortante eje mayor', 'V cortante eje menor', 'H1 flexocompresion', 'H1 flexotension',
                          'H2 angulo (H2-1)']
-CHEQUEOS_TORSION = ['T torsion (H3.1)', 'H3 interaccion (H3-6)', CHEQUEO_TORSION_ABIERTA]   # H3 (HSS); bloqueo en seccion abierta
+CHEQUEOS_TORSION = ['T torsion (H3.1)', 'H3 interaccion (H3-6)']   # H3 (HSS)
 CHEQUEOS_DEMANDA = CHEQUEOS_DEMANDA_BASE + CHEQUEOS_TORSION
 INTERACCION = ('H1 flexocompresion', 'H1 flexotension', 'H2 angulo (H2-1)', 'H3 interaccion (H3-6)')
 CHEQUEO_EL = 'EL esbeltez local (B4.1)'
@@ -925,7 +921,6 @@ _NOMBRE_ESFUERZO = {
     'V cortante eje menor': 'cortante eje menor', 'H1 flexocompresion': 'interacción H1 flexocompresión',
     'H1 flexotension': 'interacción H1 flexotensión', 'H2 angulo (H2-1)': 'interacción H2 (ángulo)',
     'T torsion (H3.1)': 'torsión H3.1', 'H3 interaccion (H3-6)': 'interacción H3-6',
-    CHEQUEO_TORSION_ABIERTA: 'torsión en sección abierta (NO REVISADO)',
 }
 
 

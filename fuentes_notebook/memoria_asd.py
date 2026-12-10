@@ -110,8 +110,10 @@ def _evaluar(dib, i, id_barra, lon, mat, comb):
     if not dem:
         out.update(estado='SIN COMBINACIONES', fu_res=None)
         return out
-    if familia != 'HSS' and any(d.get('Tr', 0.0) > 0 for d in dem):              # H3: solo HSS
-        supuestos.append('torsión de la barra (T): H3 aplica a HSS')
+    tr_max = max((d.get('Tr', 0.0) for d in dem), default=0.0)
+    if familia not in DA.FAMILIAS_HUECAS and tr_max > DA.TOL_TORSION_ABIERTA:    # sección abierta (IR, CE, LI)
+        supuestos.append('torsión en sección abierta no considerada en el diseño (criterio del proyecto); '
+                         f'Tr máx = {tr_max:.3g} kgf·cm')
     pares = list(zip(ev['filas'], casos))
     fu = DA._resumen_fu(ev, pares)
     out.update(fu_res=fu, estado='CUMPLE' if fu['FU MAXIMO'] <= 1.0 else 'NO CUMPLE')
