@@ -18,8 +18,15 @@ import perfiles_gerdau as G
 
 # Campos de la hoja BASES, en el mismo orden que sus columnas (BASES_COLS de la plantilla).
 CAMPOS = ['id', 'fc', 'dado_n', 'dado_b', 'pl_n', 'pl_b', 'pl_t', 'fy', 'n', 'c_t', 'diam', 'hilos', 'fu', 'hef',
-          'sold_w', 'sold_l', 'nx', 'nota', 'ny']
-OBLIGATORIOS = [c for c in CAMPOS if c not in ('id', 'nota')]   # nx, ny: disposicion de pernos (dato de entrada)
+          'sold_w', 'sold_l', 'nx', 'nota', 'ny', 'calcular', 'memoria']
+CAMPOS_TEXTO = ('nota', 'calcular', 'memoria')                 # texto, no numero
+# CALCULAR (SI/NO): NO = el notebook no calcula la placa de ese nodo. MEMORIA (SI/NO): NO = se calcula pero no sale en la memoria.
+# Vacio o columna ausente = SI (comportamiento de las planillas anteriores).
+OBLIGATORIOS = [c for c in CAMPOS if c not in ('id',) + CAMPOS_TEXTO]   # nx, ny: disposicion de pernos (dato de entrada)
+
+
+def _texto(v):
+    return '' if v is None else str(v).strip().upper()
 ETIQUETA = {'fc': "f'c (kgf/cm2)", 'dado_n': 'dado N (cm)', 'dado_b': 'dado B (cm)', 'pl_n': 'placa N (cm)',
             'pl_b': 'placa B (cm)', 'pl_t': 'placa t (cm)', 'fy': 'Fy placa (kgf/cm2)', 'n': 'anclas totales n',
             'c_t': 'c anclas (cm)', 'diam': 'diametro ancla (pulg)', 'hilos': 'hilos por pulg', 'fu': 'Fu ancla (kgf/cm2)',
@@ -292,7 +299,12 @@ def verificar_nodo(datos, perfil, eje, reacciones, nrm):
         res['estado'] = 'SIN DATOS'
         res['faltan'].append('dimensiones H y B del perfil en la base Gerdau')
         return res
-    Wx, Wy = envolvente(p, eje)
+    try:
+        Wx, Wy = envolvente(p, eje)
+    except ValueError as error:                     # p. ej. nodo sin COLUMNA con una viga de eje fuerte vertical
+        res['estado'] = 'SIN PROYECCION EN PLANTA'
+        res['notas'].append(f'{error}: no se verifica la placa base de este nodo')
+        return res
     if N < Wx or B < Wy:
         res['estado'] = 'DATO INVALIDO'
         res['notas'].append(f'la placa ({N:g} x {B:g} cm) no cubre la envolvente de la seccion ({Wx:.1f} x {Wy:.1f} cm)')
@@ -379,10 +391,11 @@ def diseno_bases(dib, id_de_indice, filas, reacciones, nrm):
     inv = {v: k for k, v in id_de_indice.items()}
     out = []
     for fila in filas:
-        datos = {c: (None if i >= len(fila) else (fila[i] if c == 'nota' else _num(fila[i])))
+        datos = {c: (None if i >= len(fila) else (fila[i] if c in CAMPOS_TEXTO else _num(fila[i])))
                  for i, c in enumerate(CAMPOS)}
-        datos['nota'] = fila[CAMPOS.index('nota')] if len(fila) > CAMPOS.index('nota') else None
         if datos.get('id') is None:
+            continue
+        if _texto(datos.get('calcular')) == 'NO':          # decision del usuario en la hoja BASES: no se calcula
             continue
         id_nodo = int(float(datos['id']))
         datos['id'] = id_nodo

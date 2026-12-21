@@ -1526,7 +1526,12 @@ def _seccion_placas(resultados):
         return ('<p class="nota">No se ingresaron datos de placas base (hoja BASES vacía o la planilla no la tiene). '
                 'Este apartado no contiene cálculos de placa base.</p>')
     if not resultados:
-        return '<p class="nota">La hoja BASES no tiene filas con datos.</p>'
+        return ('<p class="nota">Ningún nodo de la hoja BASES se calcula: no hay filas con datos o todas tienen '
+                'CALCULAR = NO.</p>')
+    # Columna MEMORIA de BASES: NO = la placa se calcula, pero no sale en la memoria. Vacio = SI.
+    resultados = [r for r in resultados if str(r['datos'].get('memoria') or '').strip().upper() != 'NO']
+    if not resultados:
+        return '<p class="nota">Ninguna placa base está marcada para la memoria (columna MEMORIA de BASES).</p>'
     bloques = [_factores_placa_html(resultados)]
     for i, r in enumerate(resultados, 1):
         estado = r['estado']
