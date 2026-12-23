@@ -565,6 +565,131 @@ def figura_deformada(dib, casos, id_de_indice, escala=None):
     return fig
 
 
+PLANO_ESFUERZO = {'N': 1, 'Vy': 1, 'Vz': 2, 'T': 1, 'My': 2, 'Mz': 1}   # eje local donde se dibuja (1 = y, 2 = z)
+COLOR_ESFUERZO = {'N': '#7f3c8d', 'Vy': '#2ca02c', 'Vz': '#17becf', 'T': '#8c564b', 'My': '#ff7f0e', 'Mz': '#d62728'}
+ROTULO_ESFUERZO = {'N': 'N · axial (kgf)', 'Vy': 'Vy · cortante local y (kgf)', 'Vz': 'Vz · cortante local z (kgf)',
+                   'T': 'T · torsión (kgf·m)', 'My': 'My · momento plano x-z (kgf·m)',
+                   'Mz': 'Mz · momento plano x-y (kgf·m)'}
+
+
+def esfuerzos_barra(dib, props, i, res, fpp, K=21):
+    """Esfuerzos internos de la barra i en K secciones desde el extremo I hasta J (convencion de fuerza interna:
+    traccion positiva en N). En el extremo J coinciden con la tabla BARRAS; en el extremo I son su opuesto.
+    Carga uniforme de peso propio con factor fpp, igual que en _modelo. Devuelve (s en cm, {etiqueta: valores}),
+    fuerzas en kgf y momentos en kgf·m."""
+    a = np.array(dib.nodos[dib.barras[i]['n1']], float)
+    b = np.array(dib.nodos[dib.barras[i]['n2']], float)
+    L = float(np.linalg.norm(b - a)) * 100.0
+    xl, yl, zl = ejes_locales(dib, i)
+    w = props[i]['masa'] / 100.0 * GRAVEDAD                       # kgf/cm, igual que en _modelo
+    qx, qy, qz = fpp * float(w @ xl), fpp * float(w @ yl), fpp * float(w @ zl)
+    N_I, Vy_I, Vz_I, T_I, My_I, Mz_I = np.asarray(res['barras'][i], float)[:6]   # fuerzas del nudo I sobre la barra
+    s = np.linspace(0.0, L, K)
+    return s, {'N': -(N_I + qx * s),
+               'Vy': -(Vy_I + qy * s),
+               'Vz': -(Vz_I + qz * s),
+               'T': np.full(K, -T_I / 100.0),
+               'My': (-My_I - s * Vz_I - 0.5 * s ** 2 * qz) / 100.0,
+               'Mz': (-Mz_I + s * Vy_I + 0.5 * s ** 2 * qy) / 100.0}
+
+
+def _texto_valor(v):
+    """Valor de un esfuerzo para la figura: sin notacion cientifica (4657 y no 4.66e+03)."""
+    return f'{v:.0f}' if abs(v) >= 100 else f'{v:.2f}'
+
+
+def figura_esfuerzos(dib, casos, id_de_indice, altura=0.15, K=21):
+    """Figura 3D: diagramas de esfuerzos internos de cada barra. Dos listas independientes: caso (estado o
+    combinacion) y esfuerzo (N, Vy, Vz, T, My, Mz). Cada diagrama sale de la barra, en el plano local del esfuerzo.
+    La escala es comun a todos los casos: el mayor valor de cada esfuerzo mide `altura` veces la dimension del modelo.
+    No resuelve nada: usa los resultados de `casos` (correr) y dib.propiedades, dib.fpp_caso."""
+    import plotly.graph_objects as go
+    if not casos:
+        return go.Figure(layout=dict(title='Sin casos para mostrar'))
+    P0 = np.array(dib.nodos, float)
+    tam = max(max(float(np.ptp(P0[:, k])) for k in range(3)), 1.0)
+    nb = len(dib.barras)
+    ids = getattr(dib, 'id_barra_de_indice', {}) or {}
+    ejes = [ejes_locales(dib, i) for i in range(nb)]
+    datos = {nombre: [esfuerzos_barra(dib, dib.propiedades, i, res, dib.fpp_caso.get(nombre, 0.0), K)
+                      for i in range(nb)] for nombre, _, res in casos}
+    vmax = {e: float(max((np.max(np.abs(val[e])) for por in datos.values() for _, val in por), default=0.0))
+            for e in ETIQUETA}
+    esc = {e: (altura * tam / vmax[e] if vmax[e] > 0 else 0.0) for e in ETIQUETA}
+    t = np.linspace(0.0, 1.0, K)
+
+    def trazos(nombre, tipo):
+        """Coordenadas, textos y etiquetas de los diagramas de un caso, para cada esfuerzo (todas las barras)."""
+        salida = {}
+        for e in ETIQUETA:
+            xs, ys, zs, txt, hov = [], [], [], [], []
+            for i in range(nb):
+                s, val = datos[nombre][i]
+                v = val[e]
+                a = np.array(dib.nodos[dib.barras[i]['n1']], float)
+                b = np.array(dib.nodos[dib.barras[i]['n2']], float)
+                d = ejes[i][PLANO_ESFUERZO[e]]
+                base = a + np.outer(t, b - a)
+                dif = base + esc[e] * np.outer(v, d)
+                puntos = [base[0]] + [dif[k] for k in range(K)] + [base[-1]]
+                k_max = int(np.argmax(np.abs(v)))
+                etiq = [''] * (K + 2)
+                if abs(v[k_max]) > 0:
+                    etiq[k_max + 1] = _texto_valor(v[k_max])
+                texto_k = [f'{nombre} ({tipo})<br>barra {ids.get(i, i + 1)}, x = {s[k] / 100:.2f} m desde I<br>'
+                           f'{e} = {_texto_valor(v[k])} {UNIDAD_ESF[e]}' for k in range(K)]
+                for p in puntos:
+                    xs.append(float(p[0])); ys.append(float(p[1])); zs.append(float(p[2]))
+                txt += etiq
+                hov += [''] + texto_k + ['']
+                for lista in (xs, ys, zs):
+                    lista.append(None)
+                txt.append(''); hov.append('')
+            salida[e] = {'x': xs, 'y': ys, 'z': zs, 'text': txt, 'hover': hov}
+        return salida
+
+    fig = go.Figure()
+    xs, ys, zs = _lineas(dib.barras, P0)
+    fig.add_trace(go.Scatter3d(x=xs, y=ys, z=zs, mode='lines', line=dict(color='#bbbbbb', width=3, dash='dash'),
+                               name='sin carga (original)', hoverinfo='skip'))
+    fig.add_trace(go.Scatter3d(x=P0[:, 0], y=P0[:, 1], z=P0[:, 2], mode='markers+text',
+                               marker=dict(size=4, color='black'),
+                               text=[f'N{id_de_indice[i]}' for i in range(len(P0))], textposition='top center',
+                               hoverinfo='skip', name='nodos'))
+    primero = trazos(casos[0][0], casos[0][1])
+    for e in ETIQUETA:
+        d = primero[e]
+        fig.add_trace(go.Scatter3d(x=d['x'], y=d['y'], z=d['z'], mode='lines+text',
+                                   line=dict(color=COLOR_ESFUERZO[e], width=5), text=d['text'],
+                                   textposition='top center', hovertext=d['hover'], hoverinfo='text',
+                                   name=ROTULO_ESFUERZO[e], visible=(e == 'N')))
+    idx = list(range(2, 2 + len(ETIQUETA)))
+    botones_caso = []
+    for nombre, tipo, _ in casos:
+        tr = trazos(nombre, tipo)
+        botones_caso.append(dict(label=nombre, method='restyle', args=[
+            {'x': [tr[e]['x'] for e in ETIQUETA], 'y': [tr[e]['y'] for e in ETIQUETA],
+             'z': [tr[e]['z'] for e in ETIQUETA], 'text': [tr[e]['text'] for e in ETIQUETA],
+             'hovertext': [tr[e]['hover'] for e in ETIQUETA]}, idx]))
+    botones_esf = [dict(label=ROTULO_ESFUERZO[e], method='restyle',
+                        args=[{'visible': [k == j for k in range(len(ETIQUETA))]}, idx])
+                   for j, e in enumerate(ETIQUETA)]
+    anotaciones = [
+        dict(text='Caso (estado o combinación)', x=0.0, y=1.22, xref='paper', yref='paper', showarrow=False,
+             xanchor='left'),
+        dict(text='Esfuerzo', x=0.30, y=1.22, xref='paper', yref='paper', showarrow=False, xanchor='left'),
+        dict(text='Fuerza interna: tracción N > 0. En el extremo J coincide con la tabla BARRAS; en I es su opuesto.',
+             x=0.0, y=-0.02, xref='paper', yref='paper', showarrow=False, xanchor='left')]
+    fig.update_layout(
+        title=f'Esfuerzos internos por barra · el mayor valor de cada esfuerzo mide {altura:g} × dimensión del modelo',
+        updatemenus=[dict(buttons=botones_caso, direction='down', x=0.0, xanchor='left', y=1.16, yanchor='top'),
+                     dict(buttons=botones_esf, direction='down', x=0.30, xanchor='left', y=1.16, yanchor='top')],
+        annotations=anotaciones,
+        scene=dict(xaxis_title='X (m)', yaxis_title='Y (m)', zaxis_title='Z (m)', aspectmode='data'),
+        margin=dict(l=0, r=0, t=90, b=40), height=780)
+    return fig
+
+
 def _escribir(ruta, bloques, resumen_filas, png):
     from openpyxl.drawing.image import Image as XLImage
     with pd.ExcelWriter(ruta, engine='openpyxl') as w:
@@ -756,6 +881,7 @@ def correr(dib, materiales, estados, rep_barras, rep_nodos, id_barra, id_de_indi
     (todos los nodos, para la deformada)."""
     _verificar_conectividad(dib)
     props = propiedades_barras(dib, materiales, id_barra, factor_hss)
+    dib.propiedades = props                 # para los diagramas de esfuerzos (figura_esfuerzos)
     cargas = getattr(dib, 'cargas', {}) or {}
     combinaciones = getattr(dib, 'combinaciones', {}) or {}
     tipos = getattr(dib, 'estados_tipo', {}) or {}
@@ -786,6 +912,7 @@ def correr(dib, materiales, estados, rep_barras, rep_nodos, id_barra, id_de_indi
     pp_map = dict(estados)
     fpp_caso = {n: (1.0 if pp_map.get(n) else 0.0) for n, _ in estados}
     fpp_caso.update({n: sum(f for e, f in combinaciones[n].items() if pp_map.get(e)) for n in combinaciones})
+    dib.fpp_caso = fpp_caso                 # factor del peso propio por caso (figura_esfuerzos)
     cab_b, cab_n, cab_r = _tablas(dib, casos, rep_barras, rep_nodos, id_barra, id_de_indice, props, fpp_caso)
     bloques = {'BARRAS': cab_b, 'NODOS': cab_n, 'REACCIONES': cab_r,
                'MAXIMOS_BARRAS': tabla_maximos(cab_b),
